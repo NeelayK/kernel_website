@@ -39,16 +39,14 @@ export function escapeHTML(str = "") {
     .replaceAll("'", "&#39;");
 }
 
-// ---- Site-wide config (talks toggle) -------------------------------------
-// Cached so every page only fetches this once, regardless of how many
-// functions on that page need to know whether talks are enabled.
+// ---- Site-wide config (talks toggle) ------------------------
 let _showTalksPromise = null;
 
 export function getShowTalks() {
   if (_showTalksPromise) return _showTalksPromise;
 
   _showTalksPromise = (async () => {
-    if (!isConfigured) return true; // fail open: default to current behaviour
+    if (!isConfigured) return true;
     try {
       const { data, error } = await supabase
         .from("site_config")
@@ -63,6 +61,30 @@ export function getShowTalks() {
   })();
 
   return _showTalksPromise;
+}
+
+// ---- Site-wide config (merch toggle) ---
+let _showMerchPromise = null;
+
+export function getShowMerch() {
+  if (_showMerchPromise) return _showMerchPromise;
+
+  _showMerchPromise = (async () => {
+    if (!isConfigured) return false;
+    try {
+      const { data, error } = await supabase
+        .from("site_config")
+        .select("show_merch")
+        .eq("id", 1)
+        .maybeSingle();
+      if (error || !data) return false;
+      return data.show_merch === true;
+    } catch {
+      return false;
+    }
+  })();
+
+  return _showMerchPromise;
 }
 
 export function initNav() {
@@ -102,11 +124,15 @@ export async function renderLayout() {
   const initialIcon = isLight ? MOON_ICON : SUN_ICON;
   const logoSrc = isLight ? "./assets/logo_light.png" : "./assets/logo.png";
 
-  const showTalks = await getShowTalks();
+  const [showTalks, showMerch] = await Promise.all([getShowTalks(), getShowMerch()]);
 
   const talksNavLink = showTalks
     ? `<li><a href="./talks.html" data-page="talks.html">talks</a></li>`
     : "";
+  const merchNavLink = showMerch
+    ? `<li><a href="./merch.html" data-page="merch.html">merch</a></li>`
+    : "";
+  const merchFooterLink = showMerch ? `<a href="./merch.html">merch</a>` : "";
   const talksFooterLink = showTalks ? `<a href="./talks.html">talks</a>` : "";
 
   const navHTML = `
@@ -122,6 +148,7 @@ export async function renderLayout() {
       <li><a href="./events.html" data-page="events.html">events</a></li>
       ${talksNavLink}
       <li><a href="./newsletter.html" data-page="newsletter.html">newsletter</a></li>
+      ${merchNavLink}
       <li><a href="./about.html" data-page="about.html">about</a></li>
     </ul>
   </div></div>
@@ -139,6 +166,7 @@ export async function renderLayout() {
       <a href="./events.html">events</a>
       ${talksFooterLink}
       <a href="./newsletter.html">newsletter</a>
+      ${merchFooterLink}
       <a href="mailto:kernel-sods@iisertvm.ac.in">contact</a>
     </div>
   </div>
@@ -179,7 +207,6 @@ export function hideLoader() {
   }, 450);
 }
 
-// Auto-run layout injection as soon as DOM is ready
 if (document.readyState === "loading") {
   document.addEventListener("DOMContentLoaded", renderLayout);
 } else {

@@ -1,0 +1,48 @@
+.merch-fields { display: grid; gap: 14px; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); }
+.merch-field label { display: block; font-size: .85rem; margin-bottom: 6px; opacity: .8; }
+.merch-field input,
+.merch-size select {
+  width: 100%; padding: 10px 12px; font: inherit; color: inherit;
+  background: transparent; border: 1px solid rgba(128,128,128,.45); border-radius: 6px;
+}
+.merch-field input:focus-visible,
+.merch-size select:focus-visible,
+.stepper button:focus-visible { outline: 2px solid currentColor; outline-offset: 2px; }
+
+.merch-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
+.merch-item { border: 1px solid rgba(128,128,128,.35); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
+.merch-item.active { border-color: currentColor; }
+.merch-img { aspect-ratio: 1; width: 100%; object-fit:contain; border-radius: 6px; background: rgba(128,128,128,.15); }
+.merch-name { font-weight: 600; }
+.merch-price { opacity: .75; font-size: .9rem; }
+
+.stepper { display: inline-flex; align-items: center; gap: 4px; align-self: flex-start; }
+.stepper button {
+  width: 34px; height: 34px; font: inherit; font-size: 1.1rem; cursor: pointer; color: inherit;
+  background: transparent; border: 1px solid rgba(128,128,128,.45); border-radius: 6px;
+}
+.stepper button:disabled { opacity: .35; cursor: not-allowed; }
+.stepper output { min-width: 36px; text-align: center; font-variant-numeric: tabular-nums; }
+
+.merch-sizes { display: grid; gap: 8px; }
+.merch-size label { font-size: .8rem; opacity: .75; display: block; margin-bottom: 4px; }
+.merch-size.missing select { border-color: #d9534f; }
+
+.merch-line { display: flex; justify-content: space-between; gap: 12px; padding: 6px 0; }
+.merch-line.total { font-weight: 700; font-size: 1.15rem; border-top: 1px solid rgba(128,128,128,.4); margin-top: 6px; padding-top: 12px; }
+.merch-line.save { color: #3fa66b; }
+
+.pay-box { display: grid; gap: 20px; grid-template-columns: minmax(180px, 240px) 1fr; align-items: start; margin-top: 16px; }
+.qr-frame { background: #fff; padding: 12px; border-radius: 8px; line-height: 0; }
+.qr-frame svg { width: 100%; height: auto; }
+.pay-meta { display: grid; gap: 10px; }
+.pay-meta code { word-break: break-all; }
+.pay-meta .btn { width: fit-content; }
+@media (max-width: 560px) { .pay-box { grid-template-columns: 1fr; } .qr-frame { max-width: 240px; } }
+
+.merch-check { display: flex; gap: 8px; align-items: center; margin-top: 14px; }
+.merch-submit { margin-top: 8px; }
+.merch-submit button:disabled { opacity: .5; cursor: not-allowed; }
+.merch-hint { font-size: .85rem; opacity: .75; margin-top: 10px; }
+.merch-error { color: #d9534f; margin-top: 10px; }
+.merch-done { text-align: center; padding: 40px 0; }
