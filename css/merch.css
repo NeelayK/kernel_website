@@ -12,7 +12,7 @@
 .merch-grid { display: grid; gap: 16px; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); }
 .merch-item { border: 1px solid rgba(128,128,128,.35); border-radius: 8px; padding: 12px; display: flex; flex-direction: column; gap: 10px; }
 .merch-item.active { border-color: currentColor; }
-.merch-img { aspect-ratio: 1; width: 100%; object-fit:contain; border-radius: 6px; background: rgba(128,128,128,.15); }
+.merch-img { aspect-ratio: 1; width: 100%; object-fit: cover; border-radius: 6px; background: rgba(128,128,128,.15); }
 .merch-name { font-weight: 600; }
 .merch-price { opacity: .75; font-size: .9rem; }
 
@@ -46,3 +46,6 @@
 .merch-hint { font-size: .85rem; opacity: .75; margin-top: 10px; }
 .merch-error { color: #d9534f; margin-top: 10px; }
 .merch-done { text-align: center; padding: 40px 0; }
+
+.merch-deals { display: grid; gap: 8px; margin-top: 10px; }
+.merch-deal { display: flex; justify-content: space-between; gap: 12px; padding: 10px 12px; border: 1px dashed rgba(128,128,128,.5); border-radius: 8px; }

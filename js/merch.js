@@ -1,15 +1,10 @@
 import { getShowMerch } from "./common.js";
 import { supabase } from "./supabase-client.js";
 
-/* ============ CONFIG — edit these ============ */
-const SCRIPT_URL = "https://script.google.com/macros/s/AKfycbwkXpA0OBdvGqEWHFZqsrbBjznZNuDU6kqDx-lEAHR3L3GICOOpnpUa2gI4Or9s4Zmm/exec";
-
-let UPI_ACCOUNTS = [], STICKERS = [], SHIRTS = [], COMBO = null; // loaded from Supabase
-const COMBO_LABEL = "Combo";
-
 const MAX_QTY = 10;
 const TXN_RE = /^\d{12}$/; // UPI reference numbers are 12 digits
-/* ============================================= */
+
+let SCRIPT_URL = "", UPI_ACCOUNTS = [], CATEGORIES = [], ITEMS = [], COMBOS = [];
 
 const root = document.getElementById("merch-root");
 const inr = (n) => "₹" + n.toLocaleString("en-IN");
@@ -19,36 +14,47 @@ const el = (tag, props = {}, ...kids) => {
   return n;
 };
 
-const state = {
-  name: "", roll: "", email: "", txn: "", paid: false,
-  stickers: {}, // id -> qty
-  shirts: {},   // id -> array of chosen sizes ("" = not chosen)
-  submitting: false,
-};
+const state = { name: "", roll: "", email: "", txn: "", paid: false, qty: {}, sizes: {}, submitting: false };
 
-/* ---------- pricing ---------- */
-function totals() {
-  const stickerPrices = [], shirtPrices = [];
-  STICKERS.forEach((s) => stickerPrices.push(...Array(state.stickers[s.id]).fill(s.price)));
-  SHIRTS.forEach((s) => shirtPrices.push(...Array(state.shirts[s.id].length).fill(s.price)));
-  stickerPrices.sort((a, b) => a - b);
-  shirtPrices.sort((a, b) => a - b);
-  const sum = (a) => a.reduce((x, y) => x + y, 0);
-  const subtotal = sum(stickerPrices) + sum(shirtPrices);
-
-  let k = COMBO ? Math.min(
-    Math.floor(shirtPrices.length / COMBO.shirts),
-    Math.floor(stickerPrices.length / COMBO.stickers)
-  ) : 0;
-  let discount = 0;
-  while (k > 0) {
-    const value = sum(shirtPrices.slice(0, k * COMBO.shirts)) + sum(stickerPrices.slice(0, k * COMBO.stickers));
-    discount = value - k * COMBO.price;
-    if (discount > 0) break;
-    discount = 0;
-    k--;
+function tryCombo(c, pool) {
+  const left = pool.slice(), taken = [];
+  const rules = [...c.rules].sort((a, b) => (b.item_id ? 1 : 0) - (a.item_id ? 1 : 0)); // specific items first
+  for (const r of rules) {
+    let need = r.qty;
+    for (let i = 0; i < left.length && need > 0; ) {
+      const u = left[i];
+      if (r.item_id ? u.id === r.item_id : u.category === r.category) { taken.push(u); left.splice(i, 1); need--; }
+      else i++;
+    }
+    if (need > 0) return null;
   }
-  return { subtotal, discount, combos: k, total: subtotal - discount };
+  return taken;
+}
+
+function totals() {
+  const units = [];
+  ITEMS.forEach((i) => { for (let n = 0; n < state.qty[i.id]; n++) units.push({ id: i.id, category: i.category, price: i.price }); });
+  const sum = (a) => a.reduce((x, u) => x + u.price, 0);
+  const subtotal = sum(units);
+
+  let pool = units.sort((a, b) => a.price - b.price);
+  const applied = {}; // combo id -> {name, count, discount}
+  let discount = 0;
+  for (;;) {
+    let best = null;
+    for (const c of COMBOS) {
+      const taken = tryCombo(c, pool);
+      if (!taken) continue;
+      const d = sum(taken) - c.price;
+      if (d > 0 && (!best || d > best.d)) best = { c, taken, d };
+    }
+    if (!best) break;
+    discount += best.d;
+    const a = (applied[best.c.id] ||= { name: best.c.name, count: 0, discount: 0 });
+    a.count++; a.discount += best.d;
+    pool = pool.filter((u) => !best.taken.includes(u));
+  }
+  return { subtotal, discount, total: subtotal - discount, applied: Object.values(applied) };
 }
 
 /* ---------- UI helpers ---------- */
@@ -81,9 +87,58 @@ function field(label, key, type = "text", attrs = {}) {
 }
 
 function itemImg(src, alt) {
-  const img = el("img", { className: "merch-img", src, alt, loading: "lazy" });
+  const img = el("img", { className: "merch-img", src: src || "", alt, loading: "lazy" });
   img.onerror = () => { img.style.visibility = "hidden"; };
   return img;
+}
+
+function itemCard(item) {
+  const sizesBox = el("div", { className: "merch-sizes" });
+  const card = el("div", { className: "merch-item" });
+  const opts = item.sizeOpts;
+
+  const renderSizes = () => {
+    sizesBox.replaceChildren(...state.sizes[item.id].map((val, i) => {
+      const sel = el("select", { id: `${item.id}-size-${i}`, required: true },
+        el("option", { value: "", textContent: "Select size" }),
+        ...opts.map((z) => el("option", { value: z, textContent: z, selected: z === val }))
+      );
+      const wrap = el("div", { className: "merch-size" + (val ? "" : " missing") },
+        el("label", { htmlFor: sel.id, textContent: `${item.name} #${i + 1} size` }), sel);
+      sel.onchange = () => { state.sizes[item.id][i] = sel.value; wrap.classList.toggle("missing", !sel.value); refresh(); };
+      return wrap;
+    }));
+  };
+
+  const setQty = (v) => {
+    v = Math.max(0, Math.min(MAX_QTY, v));
+    state.qty[item.id] = v;
+    if (opts.length) {
+      const arr = state.sizes[item.id];
+      while (arr.length < v) arr.push("");
+      arr.length = v;
+      renderSizes();
+    }
+    card.classList.toggle("active", v > 0);
+    refresh();
+  };
+
+  card.append(
+    itemImg(item.img, item.name),
+    el("div", {}, el("div", { className: "merch-name", textContent: item.name }), el("div", { className: "merch-price", textContent: inr(item.price) })),
+    stepper(() => state.qty[item.id], setQty),
+    sizesBox
+  );
+  return card;
+}
+
+function describeCombo(c) {
+  const catById = Object.fromEntries(CATEGORIES.map((x) => [x.id, x]));
+  return c.rules.map((r) => {
+    if (r.item_id) return `${r.qty} × ${ITEMS.find((i) => i.id === r.item_id).name}`;
+    const cat = catById[r.category];
+    return `${r.qty} ${r.qty > 1 ? cat.label : cat.singular}`;
+  }).join(" + ");
 }
 
 /* ---------- build ---------- */
@@ -91,9 +146,10 @@ let summaryEl, payEl, submitBtn, hintEl, errEl;
 
 function build() {
   root.replaceChildren();
+  let n = 0;
+  const idx = () => String(++n).padStart(2, "0");
 
-  // 1. details
-  root.append(section("01", "Your details",
+  root.append(section(idx(), "Your details",
     el("div", { className: "merch-fields" },
       field("Full name", "name", "text", { autocomplete: "name" }),
       field("Roll number", "roll"),
@@ -101,54 +157,23 @@ function build() {
     )
   ));
 
-  // 2. stickers
-  const stickerGrid = el("div", { className: "merch-grid" });
-  STICKERS.forEach((s) => {
-    const card = el("div", { className: "merch-item" },
-      itemImg(s.img, s.name),
-      el("div", {}, el("div", { className: "merch-name", textContent: s.name }), el("div", { className: "merch-price", textContent: inr(s.price) })),
-      stepper(() => state.stickers[s.id], (v) => { state.stickers[s.id] = Math.max(0, Math.min(MAX_QTY, v)); card.classList.toggle("active", state.stickers[s.id] > 0); refresh(); })
-    );
-    stickerGrid.append(card);
-  });
-  root.append(section("02", "Stickers", stickerGrid));
+  if (COMBOS.length) {
+    root.append(section(idx(), "Combo deals",
+      el("p", { className: "merch-hint", textContent: "Applied automatically at checkout when your cart qualifies." }),
+      el("div", { className: "merch-deals" }, ...COMBOS.map((c) =>
+        el("div", { className: "merch-deal" },
+          el("span", { textContent: `${c.name}: ${describeCombo(c)}` }),
+          el("strong", { textContent: inr(c.price) })
+        )))
+    ));
+  }
 
-  // 3. shirts
-  const shirtGrid = el("div", { className: "merch-grid" });
-  SHIRTS.forEach((s) => {
-    const sizesBox = el("div", { className: "merch-sizes" });
-    const card = el("div", { className: "merch-item" });
-    const renderSizes = () => {
-      sizesBox.replaceChildren(...state.shirts[s.id].map((val, i) => {
-        const sel = el("select", { id: `${s.id}-size-${i}`, required: true },
-          el("option", { value: "", textContent: "Select size" }),
-          ...s.sizes.map((z) => el("option", { value: z, textContent: z, selected: z === val }))
-        );
-        const wrap = el("div", { className: "merch-size" + (val ? "" : " missing") }, el("label", { htmlFor: sel.id, textContent: `${s.name} #${i + 1} size` }), sel);
-        sel.onchange = () => { state.shirts[s.id][i] = sel.value; wrap.classList.toggle("missing", !sel.value); refresh(); };
-        return wrap;
-      }));
-    };
-    const setQty = (v) => {
-      v = Math.max(0, Math.min(MAX_QTY, v));
-      const arr = state.shirts[s.id];
-      while (arr.length < v) arr.push("");
-      arr.length = v;
-      card.classList.toggle("active", v > 0);
-      renderSizes();
-      refresh();
-    };
-    card.append(
-      itemImg(s.img, s.name),
-      el("div", {}, el("div", { className: "merch-name", textContent: s.name }), el("div", { className: "merch-price", textContent: inr(s.price) })),
-      stepper(() => state.shirts[s.id].length, setQty),
-      sizesBox
-    );
-    shirtGrid.append(card);
+  CATEGORIES.forEach((cat) => {
+    const items = ITEMS.filter((i) => i.category === cat.id);
+    if (!items.length) return;
+    root.append(section(idx(), cat.label, el("div", { className: "merch-grid" }, ...items.map(itemCard))));
   });
-  root.append(section("03", "Shirts", shirtGrid));
 
-  // 4. payment
   summaryEl = el("div");
   payEl = el("div");
   const txnField = field("UPI transaction ID (12 digits)", "txn", "text", { inputMode: "numeric" });
@@ -160,7 +185,7 @@ function build() {
   hintEl = el("p", { className: "merch-hint" });
   errEl = el("p", { className: "merch-error", hidden: true });
 
-  root.append(section("04", "Pay and confirm",
+  root.append(section(idx(), "Pay and confirm",
     summaryEl, payEl,
     el("div", { style: "margin-top:18px" }, txnField),
     el("label", { className: "merch-check", htmlFor: "f-paid" }, paidBox, "I have paid the exact amount shown above"),
@@ -228,7 +253,7 @@ function problem() {
   if (!state.roll) return "Enter your roll number.";
   if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(state.email)) return "Enter a valid email.";
   if (t.subtotal <= 0) return "Add at least one item.";
-  if (SHIRTS.some((s) => state.shirts[s.id].some((z) => !z))) return "Choose a size for every shirt.";
+  if (ITEMS.some((i) => i.sizeOpts.length && state.sizes[i.id].some((z) => !z))) return "Choose a size for every item that needs one.";
   if (!TXN_RE.test(state.txn)) return "Enter the 12-digit UPI transaction ID.";
   if (!state.paid) return "Confirm that you have paid.";
   return "";
@@ -236,13 +261,13 @@ function problem() {
 
 function refresh() {
   const t = totals();
-  const lines = [];
-  STICKERS.forEach((s) => state.stickers[s.id] && lines.push([`${s.name} × ${state.stickers[s.id]}`, state.stickers[s.id] * s.price]));
-  SHIRTS.forEach((s) => state.shirts[s.id].length && lines.push([`${s.name} × ${state.shirts[s.id].length}`, state.shirts[s.id].length * s.price]));
+  const lines = ITEMS.filter((i) => state.qty[i.id]).map((i) => [`${i.name} × ${state.qty[i.id]}`, i.price * state.qty[i.id]]);
 
   summaryEl.replaceChildren(
     ...lines.map(([l, v]) => el("div", { className: "merch-line" }, el("span", { textContent: l }), el("span", { textContent: inr(v) }))),
-    ...(t.discount ? [el("div", { className: "merch-line save" }, el("span", { textContent: `${COMBO_LABEL} applied × ${t.combos}` }), el("span", { textContent: "−" + inr(t.discount) }))] : []),
+    ...t.applied.map((a) => el("div", { className: "merch-line save" },
+      el("span", { textContent: `${a.name} applied${a.count > 1 ? " × " + a.count : ""}` }),
+      el("span", { textContent: "−" + inr(a.discount) }))),
     el("div", { className: "merch-line total" }, el("span", { textContent: "Total" }), el("span", { textContent: inr(t.total) }))
   );
   renderPay(t.total);
@@ -253,6 +278,17 @@ function refresh() {
 }
 
 /* ---------- submit ---------- */
+function orderLines() {
+  const catLabel = Object.fromEntries(CATEGORIES.map((c) => [c.id, c.label]));
+  return ITEMS.flatMap((i) => {
+    if (!state.qty[i.id]) return [];
+    if (!i.sizeOpts.length) return [{ category: catLabel[i.category], item: i.name, size: "", qty: state.qty[i.id] }];
+    const bySize = {};
+    state.sizes[i.id].forEach((z) => (bySize[z] = (bySize[z] || 0) + 1));
+    return Object.entries(bySize).map(([size, qty]) => ({ category: catLabel[i.category], item: i.name, size, qty }));
+  });
+}
+
 async function submit() {
   if (problem() || state.submitting) return;
   const t = totals();
@@ -264,14 +300,14 @@ async function submit() {
 
   const payload = {
     name: state.name, roll: state.roll, email: state.email,
-    stickers: STICKERS.filter((s) => state.stickers[s.id]).map((s) => `${s.name} x${state.stickers[s.id]}`).join(", "),
-    shirts: SHIRTS.filter((s) => state.shirts[s.id].length).map((s) => `${s.name} (${state.shirts[s.id].join(", ")})`).join("; "),
+    lines: orderLines(),
+    combos: t.applied.map((a) => `${a.name} x${a.count}`).join("; "),
     subtotal: t.subtotal, discount: t.discount, total: t.total,
     upiId: acc.vpa, txnId: state.txn,
   };
 
   try {
-    if (!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(SCRIPT_URL)) throw new Error("SCRIPT_URL is not set to a valid Apps Script web app URL.");
+    if (!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(SCRIPT_URL)) throw new Error("Order form is not configured yet (script_url in merch_config).");
     const res = await fetch(SCRIPT_URL, { method: "POST", headers: { "Content-Type": "text/plain;charset=utf-8" }, body: JSON.stringify(payload) });
     const text = await res.text();
     let out;
@@ -292,23 +328,32 @@ async function submit() {
 
 /* ---------- load config ---------- */
 async function loadConfig() {
-  const [items, upi, cfg] = await Promise.all([
+  const [cats, items, combos, rules, upi, cfg] = await Promise.all([
+    supabase.from("merch_categories").select("*").eq("active", true).order("sort"),
     supabase.from("merch_items").select("*").eq("active", true).order("sort"),
+    supabase.from("merch_combos").select("*").eq("active", true).order("sort"),
+    supabase.from("merch_combo_rules").select("*"),
     supabase.from("merch_upi").select("name,vpa").eq("active", true).order("id"),
-    supabase.from("merch_config").select("*").eq("id", 1).maybeSingle(),
+    supabase.from("merch_config").select("script_url").eq("id", 1).maybeSingle(),
   ]);
-  if (items.error || upi.error || !upi.data?.length) throw new Error("config");
+  if ([cats, items, combos, rules, upi].some((r) => r.error) || !upi.data?.length) throw new Error("config");
 
-  STICKERS = items.data.filter((i) => i.kind === "sticker");
-  SHIRTS = items.data.filter((i) => i.kind === "shirt").map((i) => ({ ...i, sizes: i.sizes || [] }));
+  SCRIPT_URL = cfg.data?.script_url || "";
   UPI_ACCOUNTS = upi.data;
-  const c = cfg.data;
-  COMBO = c && c.combo_shirts && c.combo_stickers && c.combo_price != null
-    ? { shirts: c.combo_shirts, stickers: c.combo_stickers, price: c.combo_price }
-    : null;
+  CATEGORIES = cats.data;
+  const catById = Object.fromEntries(CATEGORIES.map((c, i) => [c.id, { ...c, order: i }]));
 
-  STICKERS.forEach((s) => (state.stickers[s.id] = 0));
-  SHIRTS.forEach((s) => (state.shirts[s.id] = []));
+  ITEMS = items.data
+    .filter((i) => catById[i.category])
+    .map((i) => ({ ...i, sizeOpts: (i.sizes?.length ? i.sizes : catById[i.category].sizes) || [] }))
+    .sort((a, b) => catById[a.category].order - catById[b.category].order); // stable: keeps item sort within a category
+
+  const itemIds = new Set(ITEMS.map((i) => i.id));
+  COMBOS = combos.data
+    .map((c) => ({ ...c, rules: rules.data.filter((r) => r.combo_id === c.id) }))
+    .filter((c) => c.rules.length && c.rules.every((r) => (r.item_id ? itemIds.has(r.item_id) : catById[r.category])));
+
+  ITEMS.forEach((i) => { state.qty[i.id] = 0; if (i.sizeOpts.length) state.sizes[i.id] = []; });
 }
 
 /* ---------- init ---------- */
